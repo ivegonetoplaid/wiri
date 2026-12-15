@@ -92,6 +92,7 @@ try {
     $data = Join-Path $root 'Roaming\wiri'
     foreach ($dir in @($bin, $legacy, $data)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     foreach ($name in @('wiri.exe', 'wiri-ctl.exe', 'wiri-settings.exe')) { New-PeFixture (Join-Path $bin $name) 0xAA64 2 }
+    [IO.File]::WriteAllText((Join-Path $bin 'wiri.pdb'), 'debug symbols 2')
     foreach ($name in @('wiri.exe', 'wiri-ctl.exe')) { New-PeFixture (Join-Path $legacy $name) 0xAA64 1 }
     $legacyDaemonHash = Hash (Join-Path $legacy 'wiri.exe')
     $legacyCtlHash = Hash (Join-Path $legacy 'wiri-ctl.exe')
@@ -124,11 +125,13 @@ try {
     $upgradeBin = Join-Path $root 'upgrade binaries'
     New-Item -ItemType Directory -Path $upgradeBin | Out-Null
     foreach ($name in @('wiri.exe', 'wiri-ctl.exe', 'wiri-settings.exe')) { New-PeFixture (Join-Path $upgradeBin $name) 0xAA64 4 }
+    [IO.File]::WriteAllText((Join-Path $upgradeBin 'wiri.pdb'), 'debug symbols 4')
     $upgradeArgs = $packageArgs.Clone(); $upgradeArgs.Bin = $upgradeBin; $upgradeArgs.Version = '0.2.1'; $upgradeArgs.BuildCommit = 'fedcba0987654321'
     $upgrade = & $packager @upgradeArgs
     $sameVersionBin = Join-Path $root 'same version new commit binaries'
     New-Item -ItemType Directory -Path $sameVersionBin | Out-Null
     foreach ($name in @('wiri.exe', 'wiri-ctl.exe', 'wiri-settings.exe')) { New-PeFixture (Join-Path $sameVersionBin $name) 0xAA64 3 }
+    [IO.File]::WriteAllText((Join-Path $sameVersionBin 'wiri.pdb'), 'debug symbols 3')
     $sameVersionArgs = $packageArgs.Clone(); $sameVersionArgs.Bin = $sameVersionBin; $sameVersionArgs.BuildCommit = 'abcdef1234567890'
     $sameVersion = & $packager @sameVersionArgs
 
@@ -156,7 +159,7 @@ try {
     Remove-Item -LiteralPath $foreignMetadata
     [IO.Directory]::Delete((Join-Path $app '.setup'), $false)
     Run-Setup $package.Setup $setupArgs (Join-Path $root 'install.log')
-    foreach ($name in @('wiri.exe', 'wiri-ctl.exe', 'wiri-settings.exe')) {
+    foreach ($name in @('wiri.exe', 'wiri.pdb', 'wiri-ctl.exe', 'wiri-settings.exe')) {
         Assert ((Hash (Join-Path $app $name)) -ceq (Hash (Join-Path $bin $name))) "Wrong installed bytes: $name"
     }
     Assert (-not (Test-Path -LiteralPath (Join-Path $legacy 'wiri.exe'))) 'Competing legacy daemon remains.'

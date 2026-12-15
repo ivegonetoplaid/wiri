@@ -158,8 +158,8 @@ fn report_slow_registration(hook: &str, waited: Duration, tell_user: bool) {
     );
     if tell_user && !cfg!(test) {
         crate::crash::show_still_starting(format!(
-            "wiri is still starting.\n\nWindows has taken {} s so far to register the {hook} \
-             hook. wiri keeps waiting and starts as soon as Windows answers.",
+            "Windows has taken {} s so far to register the {hook} hook. wiri keeps waiting, \
+             and this message closes by itself when wiri is ready.",
             waited.as_secs()
         ));
     }

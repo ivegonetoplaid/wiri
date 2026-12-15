@@ -10,6 +10,11 @@ tray = []
 # in a release build.
 crash-test = []
 
+[profile.release]
+# Function and file names with line numbers for the chain of calls in a crash message.  On MSVC
+# they go to a .pdb beside each .exe (shipped for wiri.exe), not into the .exe.
+debug = "line-tables-only"
+
 [[bin]]
 name = "wiri"
 path = "src/main.rs"
