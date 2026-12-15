@@ -181,9 +181,13 @@ impl TilingEngine {
             Some((
                 view_width,
                 Self::workspace_default_width(strip, view_width, &cfg),
+                strip
+                    .columns
+                    .get(column)
+                    .map_or(0, |c| self.tiles_real_width(c, &cfg)),
             ))
         });
-        let Some((view_width, column_width)) = metrics else {
+        let Some((view_width, column_width, real_width)) = metrics else {
             return;
         };
         if let Some(strip) = self
@@ -193,6 +197,7 @@ impl TilingEngine {
         {
             strip.reveal_with_policy(
                 column,
+                real_width,
                 column_width,
                 cfg.column_gap,
                 view_width,
