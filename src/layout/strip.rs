@@ -146,7 +146,10 @@ mod tests {
                 CenterFocusedColumn::Never,
                 false,
             );
-            assert!(!shows(&by_layout_width, start, REAL), "measured at its 405 px layout width");
+            assert!(
+                !shows(&by_layout_width, start, REAL),
+                "measured at its 405 px layout width"
+            );
 
             ws.reveal_with_policy(1, REAL, VIEW, GAP, VIEW, CenterFocusedColumn::Never, false);
             assert!(shows(&ws, start, REAL), "last column: {narrow_is_last}");
