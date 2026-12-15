@@ -1100,6 +1100,11 @@ impl Workspace {
             return false;
         }
         let (col_start, col_width) = self.column_x_and_width(column_idx, default_width, gap);
+        self.reveal_span(col_start, col_width, view_width)
+    }
+
+    /// [`Self::reveal_column`] for a column that starts at `col_start` and is `col_width` wide.
+    pub(super) fn reveal_span(&mut self, col_start: i32, col_width: i32, view_width: i32) -> bool {
         let col_end = col_start + col_width;
         let view_start = self.scroll_offset.x;
         let view_end = view_start + view_width;
@@ -1121,14 +1126,22 @@ impl Workspace {
     /// edge, this is what keeps the strip filling the screen after windows
     /// close - otherwise the survivors stay scrolled off to the left.
     pub fn fit_scroll(&mut self, default_width: i32, gap: i32, view_width: i32) {
-        if self.columns.is_empty() {
-            self.scroll_offset.x = 0;
-            return;
-        }
-        let last = self.columns.len() - 1;
-        let (last_start, last_width) = self.column_x_and_width(last, default_width, gap);
-        let max_scroll = (last_start + last_width - view_width).max(0);
-        self.scroll_offset.x = self.scroll_offset.x.clamp(0, max_scroll);
+        let end = self.strip_end(default_width, gap);
+        self.fit_scroll_to(end, view_width);
+    }
+
+    /// [`Self::fit_scroll`] for a strip whose right edge is at `end`.
+    pub(super) fn fit_scroll_to(&mut self, end: i32, view_width: i32) {
+        self.scroll_offset.x = self.scroll_offset.x.clamp(0, (end - view_width).max(0));
+    }
+
+    /// Where the last column ends in strip coordinates; 0 for an empty strip.
+    pub(super) fn strip_end(&self, default_width: i32, gap: i32) -> i32 {
+        let Some(last) = self.columns.len().checked_sub(1) else {
+            return 0;
+        };
+        let (start, width) = self.column_x_and_width(last, default_width, gap);
+        start + width
     }
 
     /// Clamp scroll offset so it doesn't go below 0 or beyond the last column.

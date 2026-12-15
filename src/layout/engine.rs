@@ -2681,6 +2681,7 @@ impl TilingEngine {
 
         if let (Some(col_idx), Some(vw), Some(col_w)) = (focus_col, view_width, default_width) {
             let gap = cfg.column_gap;
+            let real_width = self.column_real_width(focused_output, col_idx, &cfg);
             if let Some(monitor) = self.monitors.get_mut(&focused_output) {
                 let focused = monitor.focus_window;
                 if let Some(workspace) = monitor.workspace_mut() {
@@ -2689,6 +2690,7 @@ impl TilingEngine {
                     }
                     workspace.reveal_with_policy(
                         col_idx,
+                        real_width,
                         col_w,
                         gap,
                         vw,
@@ -2705,6 +2707,36 @@ impl TilingEngine {
             .map(|w| w.scroll_offset.x)
             .unwrap_or(from);
         self.queue_view(focused_output, from, target);
+    }
+
+    /// How wide the windows of column `column` of the active workspace on `output` really
+    /// are, in tile pixels (the visible frame plus the border inset); 0 when none can be
+    /// measured.  A window can stay wider than the width wiri asked for (it refused to shrink,
+    /// or wiri has not seen it resize yet), and the camera has to show all of it.
+    fn column_real_width(&self, output: OutputId, column: usize, cfg: &LayoutConfig) -> i32 {
+        self.monitors
+            .get(&output)
+            .and_then(|m| m.workspace())
+            .and_then(|w| w.columns.get(column))
+            .map_or(0, |column| self.tiles_real_width(column, cfg))
+    }
+
+    /// [`Self::column_real_width`] for a column in hand.
+    pub(super) fn tiles_real_width(
+        &self,
+        column: &crate::layout::workspace::Column,
+        cfg: &LayoutConfig,
+    ) -> i32 {
+        column
+            .visible_tile_indices()
+            .into_iter()
+            .filter_map(|index| column.tiles.get(index))
+            .filter_map(|tile| {
+                let rect = Self::live_window_rect(tile.window_id)?;
+                Some(rect.size.w as i32 + 2 * self.rule_border_inset(tile.window_id, cfg))
+            })
+            .max()
+            .unwrap_or(0)
     }
 
     fn hide_inactive_workspace_windows_for_monitor(
@@ -7542,6 +7574,7 @@ impl TilingEngine {
             (fc, vw, cw)
         };
 
+        let real_width = self.column_real_width(focused_output, focus_col, &cfg);
         if let Some(workspace) = self
             .monitors
             .get_mut(&focused_output)
@@ -7549,6 +7582,7 @@ impl TilingEngine {
         {
             workspace.reveal_with_policy(
                 focus_col,
+                real_width,
                 col_w,
                 cfg.column_gap,
                 view_width,
