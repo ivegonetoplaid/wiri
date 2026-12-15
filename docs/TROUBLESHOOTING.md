@@ -33,6 +33,21 @@ shell's console and shows the log there as well (closing that console then
 stops wiri).  `wiri.exe -v 2> out.log` redirects it to a file instead.  A plain
 `wiri` never attaches to a console.
 
+### wiri stopped with a message, or says it is still starting
+
+When wiri cannot go on (an internal error on any of its threads, or an error
+that stops startup), it writes the reason to the log, puts back hidden windows
+and the pointer, shows a message with the reason, and exits once the message is
+closed.  An internal error is logged as `PANIC on thread '<name>': <message> (at
+<file>:<line>:<column>)` with a backtrace.  Release builds ship no debug
+symbols, so the backtrace frames there read `<unknown>`; the file and line come
+from the panic itself.
+
+Windows sometimes takes seconds or minutes to register one of wiri's window
+event hooks.  wiri waits for it.  After 5 seconds it logs `Windows has not
+finished registering the <hook> hook` and shows once that wiri is still
+starting; when the hook is in place it logs how long it took.
+
 ### wiri was killed and some windows disappeared
 
 Windows on other workspaces are hidden, and windows scrolled out of view are
