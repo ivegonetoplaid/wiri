@@ -6,6 +6,9 @@ edition = "2021"
 [features]
 default = ["tray"]
 tray = []
+# Environment triggers for a forced panic and a stalled startup (see `wiri::crash`); never on
+# in a release build.
+crash-test = []
 
 [[bin]]
 name = "wiri"

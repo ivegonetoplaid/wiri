@@ -16,6 +16,38 @@ use tracing_subscriber::fmt::MakeWriter;
 /// Rotate the log when it grows past this size.
 pub const LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
+/// Install the global log: stderr when there is one (a console or a redirect), and the file at
+/// `log_path`, rotated by size.  `RUST_LOG` adds directives on top of `level`.  A file that
+/// cannot be opened is reported on stderr, the only place left to report it.
+pub fn init(log_path: Option<PathBuf>, level: tracing::Level) {
+    use tracing_subscriber::{fmt, prelude::*, EnvFilter};
+    let filter = EnvFilter::from_default_env().add_directive(level.into());
+    let stderr_layer = stderr_is_usable().then(|| fmt::layer().with_writer(std::io::stderr));
+    let mut open_error = None;
+    let file_layer =
+        log_path.and_then(
+            |path| match RotatingFile::open(path.clone(), LOG_MAX_BYTES) {
+                Ok(file) => Some(
+                    fmt::layer()
+                        .with_ansi(false)
+                        .with_writer(SharedLog::new(file)),
+                ),
+                Err(e) => {
+                    open_error = Some(format!("{}: {e}", path.display()));
+                    None
+                }
+            },
+        );
+    tracing_subscriber::registry()
+        .with(stderr_layer)
+        .with(file_layer)
+        .with(filter)
+        .init();
+    if let Some(e) = open_error {
+        tracing::error!("Could not open the log file {e}");
+    }
+}
+
 /// `%LOCALAPPDATA%\wiri\wiri.log`.
 pub fn default_log_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("wiri").join("wiri.log"))

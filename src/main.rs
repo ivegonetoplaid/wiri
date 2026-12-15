@@ -17,7 +17,6 @@ use std::sync::Arc;
 use tokio::signal;
 use tokio::time::Duration;
 use tracing::{debug, error, info, warn, Level};
-use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
 use wiri::backend::message_loop::MessageLoop;
 use wiri::backend::{Backend, BackendEvent, BackendHandle, MonitorInfo as BackendMonitorInfo};
@@ -121,10 +120,16 @@ fn offline_command(args: &Args) -> Option<bool> {
     }
 }
 
-fn main() -> Result<()> {
+fn main() {
     // A bounded runtime (see `wiri::runtime`): `#[tokio::main]` would start one worker per
     // logical CPU and an unbounded blocking pool.
-    wiri::runtime::build()?.block_on(run())
+    let result = wiri::runtime::build()
+        .map_err(anyhow::Error::from)
+        .and_then(|runtime| runtime.block_on(run()));
+    // Returning the error from `main` would print it to stderr, which a GUI program does not have.
+    if let Err(e) = result {
+        wiri::crash::exit_with_error(&e);
+    }
 }
 
 async fn run() -> Result<()> {
@@ -169,27 +174,21 @@ async fn run() -> Result<()> {
 
     // Setup logging: stderr when there is one (console or redirect), and always
     // %LOCALAPPDATA%\wiri\wiri.log, rotated by size.
-    let filter = if args.verbose {
-        EnvFilter::from_default_env().add_directive(Level::DEBUG.into())
-    } else {
-        EnvFilter::from_default_env().add_directive(Level::INFO.into())
-    };
     // stdout stays clean for any future machine-consumable output, so the log
     // goes to stderr (`wiri.exe 2>wiri.log` captures everything that matters).
-    let stderr_layer =
-        wiri::logging::stderr_is_usable().then(|| fmt::layer().with_writer(std::io::stderr));
-    let file_layer = wiri::logging::default_log_path()
-        .and_then(|path| wiri::logging::RotatingFile::open(path, wiri::logging::LOG_MAX_BYTES).ok())
-        .map(|file| {
-            fmt::layer()
-                .with_ansi(false)
-                .with_writer(wiri::logging::SharedLog::new(file))
-        });
-    tracing_subscriber::registry()
-        .with(stderr_layer)
-        .with(file_layer)
-        .with(filter)
-        .init();
+    wiri::logging::init(
+        wiri::logging::default_log_path(),
+        if args.verbose {
+            Level::DEBUG
+        } else {
+            Level::INFO
+        },
+    );
+    // A panic on any thread puts back hidden windows and the pointer, is logged, is shown to
+    // the user, and ends wiri.
+    wiri::crash::install_panic_hook(true);
+    #[cfg(feature = "crash-test")]
+    wiri::crash::crash_test::fail_startup()?;
 
     info!("╔══════════════════════════════════════════╗");
     info!("║ wiri - Scrollable Tiling WM              ║");
@@ -268,17 +267,6 @@ async fn run() -> Result<()> {
     if let Some(path) = wiri::backend::hidden::default_path() {
         wiri::backend::hidden::enable_persistence(path.clone());
         wiri::backend::hidden::restore_from_file(&path);
-    }
-    {
-        let default_hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            // Whatever is going wrong, do not strand hidden windows.
-            wiri::backend::hidden::restore_all_hidden();
-            // Nor leave the pointer invisible: `cursor { hide-after-inactive-ms }` swaps the
-            // system cursors, and only this puts the user's own back after a crash.
-            wiri::input::cursor_hide::panic_restore();
-            default_hook(info);
-        }));
     }
     // A previous run may have died while the pointer was hidden: reload the user's cursors
     // before anything else can hide them again.
@@ -890,6 +878,9 @@ async fn run() -> Result<()> {
     // Main loop: event driven.  It sleeps until a tray click, a workspace change, a config
     // reload, a quit request or Ctrl+C needs it; with none of those pending there is no
     // repeating timer (the startup rule expiry and a pending tray balloon are bounded).
+    #[cfg(feature = "crash-test")]
+    wiri::crash::crash_test::panic_after_startup();
+
     'main: loop {
         // Workspace-indicator: detect workspace switches and show the overlay.
         // The compare is cheap — active_workspace is a plain i32 field; no Win32 calls — and
