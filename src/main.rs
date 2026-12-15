@@ -121,8 +121,6 @@ fn offline_command(args: &Args) -> Option<bool> {
 }
 
 fn main() {
-    // Before any other thread exists: an error that stops wiri then carries its chain of calls.
-    wiri::crash::record_error_backtraces();
     // A bounded runtime (see `wiri::runtime`): `#[tokio::main]` would start one worker per
     // logical CPU and an unbounded blocking pool.
     let result = wiri::runtime::build()
