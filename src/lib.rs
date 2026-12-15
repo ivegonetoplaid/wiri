@@ -2,6 +2,7 @@ pub mod a11y;
 pub mod animation;
 pub mod backend;
 pub mod config;
+pub mod crash;
 pub mod hooks;
 pub mod input;
 pub mod ipc;

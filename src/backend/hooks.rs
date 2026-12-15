@@ -1,7 +1,8 @@
 use anyhow::Result;
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -32,6 +33,16 @@ const EVENT_OBJECT_NAMECHANGE: u32 = 0x800C;
 const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
 const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 const WM_STOP_WINEVENT_LOOP: u32 = WM_USER + 401;
+/// A hook registration that takes longer than this is reported in the log and, once, to the user.
+pub const SLOW_REGISTRATION: Duration = Duration::from_secs(5);
+
+/// What the WinEvent thread tells `WinEventHook::new` while it registers its hooks.
+enum Startup {
+    Registering(&'static str),
+    Ready { thread_id: u32, hook_count: usize },
+    Failed,
+}
+
 // The one existing foreground hook delivers occurrences in order. Retain that
 // order even when several foreground transitions share a native millisecond.
 static FOREGROUND_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -44,22 +55,31 @@ pub struct WinEventHook {
 }
 
 impl WinEventHook {
+    /// Register the hooks on a thread of their own and wait until they are in place.  The wait
+    /// has no limit: Windows has been seen to take minutes for one registration, and giving up
+    /// would end wiri.  A slow registration is logged and shown to the user instead.
     pub fn new(_backend: BackendHandle) -> Result<Self> {
-        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let (startup_tx, startup_rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("wiri-winevent-hook".to_string())
             .spawn(move || {
                 let thread_id = unsafe { GetCurrentThreadId() };
-                let hooks = register_winevent_hooks();
+                let hooks = register_winevent_hooks(&startup_tx);
                 if hooks.is_empty() {
-                    let _ = ready_tx.send(Err(anyhow::anyhow!(
-                        "All SetWinEventHook registrations failed"
-                    )));
+                    let _ = startup_tx.send(Startup::Failed);
                     return;
                 }
 
                 let hook_count = hooks.len();
-                let _ = ready_tx.send(Ok((thread_id, hook_count)));
+                if startup_tx
+                    .send(Startup::Ready {
+                        thread_id,
+                        hook_count,
+                    })
+                    .is_err()
+                {
+                    warn!("WinEventHook: nobody waits for the hooks any more");
+                }
                 run_winevent_message_loop();
                 for hook in hooks {
                     unsafe {
@@ -72,9 +92,7 @@ impl WinEventHook {
                 );
             })?;
 
-        let (thread_id, hook_count) = ready_rx
-            .recv_timeout(Duration::from_secs(2))
-            .map_err(|e| anyhow::anyhow!("WinEventHook did not start: {}", e))??;
+        let (thread_id, hook_count) = wait_for_hooks(&startup_rx, SLOW_REGISTRATION)?;
 
         Ok(Self {
             thread_id,
@@ -98,7 +116,92 @@ impl Drop for WinEventHook {
     }
 }
 
-fn register_winevent_hooks() -> Vec<HWINEVENTHOOK> {
+/// Wait for the WinEvent thread to report its hooks in place.  A registration still running
+/// after `slow` is logged by name, and the user is told once that wiri is still starting.
+fn wait_for_hooks(startup: &Receiver<Startup>, slow: Duration) -> Result<(u32, usize)> {
+    let mut current: Option<(&'static str, Instant)> = None;
+    let mut reported: Option<&'static str> = None;
+    loop {
+        let report = match current {
+            Some((hook, since)) if reported != Some(hook) => {
+                match startup.recv_timeout(slow.saturating_sub(since.elapsed())) {
+                    Err(RecvTimeoutError::Timeout) => {
+                        report_slow_registration(hook, since.elapsed(), reported.is_none());
+                        reported = Some(hook);
+                        continue;
+                    }
+                    other => other.ok(),
+                }
+            }
+            _ => startup.recv().ok(),
+        };
+        match report {
+            Some(Startup::Registering(hook)) => current = Some((hook, Instant::now())),
+            Some(Startup::Ready {
+                thread_id,
+                hook_count,
+            }) => return Ok((thread_id, hook_count)),
+            Some(Startup::Failed) => anyhow::bail!("every SetWinEventHook registration failed"),
+            None => anyhow::bail!("the WinEventHook thread ended before its hooks were registered"),
+        }
+    }
+}
+
+fn report_slow_registration(hook: &str, waited: Duration, tell_user: bool) {
+    warn!(
+        "Windows has not finished registering the {hook} hook after {:.1} s; still waiting",
+        waited.as_secs_f64()
+    );
+    if tell_user && !cfg!(test) {
+        crate::crash::show_still_starting(format!(
+            "wiri is still starting.\n\nWindows has taken {} s so far to register the {hook} \
+             hook. wiri keeps waiting and starts as soon as Windows answers.",
+            waited.as_secs()
+        ));
+    }
+}
+
+const EVENT_RANGES: &[(&str, u32, u32)] = &[
+    ("EVENT_SYSTEM_ALERT", EVENT_SYSTEM_ALERT, EVENT_SYSTEM_ALERT),
+    (
+        "EVENT_SYSTEM_FOREGROUND",
+        EVENT_SYSTEM_FOREGROUND,
+        EVENT_SYSTEM_FOREGROUND,
+    ),
+    (
+        "EVENT_SYSTEM_MOVESIZESTART..END",
+        EVENT_SYSTEM_MOVESIZESTART,
+        EVENT_SYSTEM_MOVESIZEEND,
+    ),
+    (
+        "EVENT_SYSTEM_MINIMIZESTART..END",
+        EVENT_SYSTEM_MINIMIZESTART,
+        EVENT_SYSTEM_MINIMIZEEND,
+    ),
+    ("EVENT_OBJECT_CREATE", EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE),
+    (
+        "EVENT_OBJECT_DESTROY",
+        EVENT_OBJECT_DESTROY,
+        EVENT_OBJECT_DESTROY,
+    ),
+    (
+        "EVENT_OBJECT_SHOW..REORDER",
+        EVENT_OBJECT_SHOW,
+        EVENT_OBJECT_REORDER,
+    ),
+    (
+        "EVENT_OBJECT_LOCATIONCHANGE",
+        EVENT_OBJECT_LOCATIONCHANGE,
+        EVENT_OBJECT_LOCATIONCHANGE,
+    ),
+    (
+        "EVENT_OBJECT_NAMECHANGE",
+        EVENT_OBJECT_NAMECHANGE,
+        EVENT_OBJECT_NAMECHANGE,
+    ),
+];
+
+fn register_winevent_hooks(startup: &Sender<Startup>) -> Vec<HWINEVENTHOOK> {
     let handle = match unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None) } {
         Ok(handle) => handle,
         Err(e) => {
@@ -107,20 +210,14 @@ fn register_winevent_hooks() -> Vec<HWINEVENTHOOK> {
         }
     };
 
-    let event_ranges: &[(u32, u32)] = &[
-        (EVENT_SYSTEM_ALERT, EVENT_SYSTEM_ALERT),
-        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-        (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
-        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-        (EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE),
-        (EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY),
-        (EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER),
-        (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
-        (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
-    ];
-
     let mut hooks = Vec::new();
-    for (event_min, event_max) in event_ranges {
+    for (name, event_min, event_max) in EVENT_RANGES {
+        if startup.send(Startup::Registering(name)).is_err() {
+            warn!("WinEventHook: nobody waits for the hooks any more");
+        }
+        let started = Instant::now();
+        #[cfg(feature = "crash-test")]
+        crate::crash::crash_test::stall_hook_registration(name);
         let hook = unsafe {
             SetWinEventHook(
                 *event_min,
@@ -132,6 +229,13 @@ fn register_winevent_hooks() -> Vec<HWINEVENTHOOK> {
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             )
         };
+        let took = started.elapsed();
+        if took >= SLOW_REGISTRATION {
+            warn!(
+                "SetWinEventHook for {name} took {:.1} s",
+                took.as_secs_f64()
+            );
+        }
         if hook.is_invalid() {
             warn!(
                 "SetWinEventHook failed for range 0x{:04X}-0x{:04X}",
@@ -179,6 +283,25 @@ mod event_tests {
         assert!(!window_event_object(EVENT_OBJECT_REORDER, -4, 1));
         assert!(!window_event_object(EVENT_OBJECT_REORDER, -8, 0));
         assert!(!window_event_object(EVENT_OBJECT_LOCATIONCHANGE, -4, 0));
+    }
+
+    #[test]
+    fn a_slow_registration_is_waited_for_not_treated_as_a_failure() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(Startup::Registering("EVENT_OBJECT_LOCATIONCHANGE"))
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            tx.send(Startup::Ready {
+                thread_id: 7,
+                hook_count: 9,
+            })
+            .unwrap();
+        });
+        assert_eq!(
+            wait_for_hooks(&rx, Duration::from_millis(50)).unwrap(),
+            (7, 9)
+        );
     }
 
     #[test]
