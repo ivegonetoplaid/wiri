@@ -45,6 +45,8 @@ $Bin = (Get-Item -LiteralPath $Bin).FullName
 $SourceRoot = (Get-Item -LiteralPath $SourceRoot).FullName
 $files = [ordered]@{
     'wiri.exe' = (Join-Path $Bin 'wiri.exe')
+    # Names the functions in the chain of calls of wiri's crash message.
+    'wiri.pdb' = (Join-Path $Bin 'wiri.pdb')
     'wiri-ctl.exe' = (Join-Path $Bin 'wiri-ctl.exe')
     # Wiri opens Settings (tray, shortcut guide) from this file next to wiri.exe.
     'wiri-settings.exe' = (Join-Path $Bin 'wiri-settings.exe')
@@ -52,7 +54,7 @@ $files = [ordered]@{
     'default_config.kdl' = (Join-Path $SourceRoot 'resources\default_config.kdl')
 }
 foreach ($name in @('wiri.exe', 'wiri-ctl.exe', 'wiri-settings.exe')) { Assert-PeMachine $files[$name] $machines[$Target] }
-foreach ($name in @('README.md', 'default_config.kdl')) {
+foreach ($name in @('wiri.pdb', 'README.md', 'default_config.kdl')) {
     $file = Get-Item -LiteralPath $files[$name]
     if ($file.PSIsContainer -or $file.Length -eq 0) { throw "Required nonempty file: $name" }
 }

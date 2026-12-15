@@ -38,15 +38,19 @@ stops wiri).  `wiri.exe -v 2> out.log` redirects it to a file instead.  A plain
 When wiri cannot go on (an internal error on any of its threads, or an error
 that stops startup), it writes the reason to the log, puts back hidden windows
 and the pointer, shows a message with the reason, and exits once the message is
-closed.  An internal error is logged as `PANIC on thread '<name>': <message> (at
-<file>:<line>:<column>)` with a backtrace.  Release builds ship no debug
-symbols, so the backtrace frames there read `<unknown>`; the file and line come
-from the panic itself.
+closed.  **Show the chain of calls** in the message lists the functions that led
+to the error, with their files and lines.  **Copy to clipboard** copies the
+reason, the whole chain of calls, the wiri version and the log path, ready to
+paste into a bug report.  The log has the same: an internal error is logged as
+`PANIC on thread '<name>': <message> (at <file>:<line>:<column>)` with its
+backtrace.  Function names come from `wiri.pdb`, which the installer and the
+release zip put beside `wiri.exe`; without it the frames read `<unknown>`.
 
 Windows sometimes takes seconds or minutes to register one of wiri's window
 event hooks.  wiri waits for it.  After 5 seconds it logs `Windows has not
 finished registering the <hook> hook` and shows once that wiri is still
-starting; when the hook is in place it logs how long it took.
+starting.  That message closes by itself when startup finishes, and you can
+close it earlier.  When the hook is in place, the log says how long it took.
 
 ### wiri was killed and some windows disappeared
 
