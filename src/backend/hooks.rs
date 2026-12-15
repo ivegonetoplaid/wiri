@@ -34,7 +34,7 @@ const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
 const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 const WM_STOP_WINEVENT_LOOP: u32 = WM_USER + 401;
 /// A hook registration that takes longer than this is reported in the log and, once, to the user.
-pub const SLOW_REGISTRATION: Duration = Duration::from_secs(5);
+const SLOW_REGISTRATION: Duration = Duration::from_secs(5);
 
 /// What the WinEvent thread tells `WinEventHook::new` while it registers its hooks.
 enum Startup {
@@ -66,20 +66,18 @@ impl WinEventHook {
                 let thread_id = unsafe { GetCurrentThreadId() };
                 let hooks = register_winevent_hooks(&startup_tx);
                 if hooks.is_empty() {
-                    let _ = startup_tx.send(Startup::Failed);
+                    tell(&startup_tx, Startup::Failed);
                     return;
                 }
 
                 let hook_count = hooks.len();
-                if startup_tx
-                    .send(Startup::Ready {
+                tell(
+                    &startup_tx,
+                    Startup::Ready {
                         thread_id,
                         hook_count,
-                    })
-                    .is_err()
-                {
-                    warn!("WinEventHook: nobody waits for the hooks any more");
-                }
+                    },
+                );
                 run_winevent_message_loop();
                 for hook in hooks {
                     unsafe {
@@ -144,6 +142,12 @@ fn wait_for_hooks(startup: &Receiver<Startup>, slow: Duration) -> Result<(u32, u
             Some(Startup::Failed) => anyhow::bail!("every SetWinEventHook registration failed"),
             None => anyhow::bail!("the WinEventHook thread ended before its hooks were registered"),
         }
+    }
+}
+
+fn tell(startup: &Sender<Startup>, report: Startup) {
+    if startup.send(report).is_err() {
+        warn!("WinEventHook: startup no longer waits for the hooks");
     }
 }
 
@@ -216,9 +220,7 @@ fn register_winevent_hooks(startup: &Sender<Startup>) -> Vec<HWINEVENTHOOK> {
 
     let mut hooks = Vec::new();
     for (name, event_min, event_max) in EVENT_RANGES {
-        if startup.send(Startup::Registering(name)).is_err() {
-            warn!("WinEventHook: nobody waits for the hooks any more");
-        }
+        tell(startup, Startup::Registering(name));
         let started = Instant::now();
         #[cfg(feature = "crash-test")]
         crate::crash::crash_test::stall_hook_registration(name);

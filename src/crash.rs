@@ -50,9 +50,11 @@ pub fn install_panic_hook(show_message: bool) {
     }));
 }
 
-/// Log an error that ended wiri, tell the user, and exit with [`ERROR_EXIT_CODE`].
+/// Log an error that ended wiri, put back hidden windows and the pointer, tell the user, and
+/// exit with [`ERROR_EXIT_CODE`].
 pub fn exit_with_error(err: &anyhow::Error) -> ! {
     error!("wiri stopped: {err:#}");
+    restore_desktop();
     show_error(&format!(
         "wiri stopped:\n\n{err:#}\n\nThe details are in {}.",
         log_location()
@@ -146,14 +148,21 @@ fn message_box(text: &str, kind: MessageKind) {
 
 /// Triggers for the driven crash test, compiled only with the `crash-test` feature (release
 /// builds leave it off).  `WIRI_CRASH_TEST=panic` panics on a new thread three seconds after
-/// startup; `WIRI_CRASH_TEST=stall-hook` makes the EVENT_OBJECT_LOCATIONCHANGE registration
-/// take ten seconds.
+/// startup; `stall-hook` makes the EVENT_OBJECT_LOCATIONCHANGE registration take ten seconds;
+/// `fail-startup` makes startup return an error.
 #[cfg(feature = "crash-test")]
 pub mod crash_test {
     use std::time::Duration;
 
     fn requested(kind: &str) -> bool {
         std::env::var("WIRI_CRASH_TEST").is_ok_and(|value| value == kind)
+    }
+
+    pub fn fail_startup() -> anyhow::Result<()> {
+        if requested("fail-startup") {
+            anyhow::bail!("crash test: startup failed on purpose");
+        }
+        Ok(())
     }
 
     pub fn panic_after_startup() {

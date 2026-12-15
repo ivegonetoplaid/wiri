@@ -187,6 +187,8 @@ async fn run() -> Result<()> {
     // A panic on any thread puts back hidden windows and the pointer, is logged, is shown to
     // the user, and ends wiri.
     wiri::crash::install_panic_hook(true);
+    #[cfg(feature = "crash-test")]
+    wiri::crash::crash_test::fail_startup()?;
 
     info!("╔══════════════════════════════════════════╗");
     info!("║ wiri - Scrollable Tiling WM              ║");
