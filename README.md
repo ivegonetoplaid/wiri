@@ -27,6 +27,14 @@
   <em>wiri on a live desktop, recorded by <a href="scripts/demo/record-demo.ps1">scripts/demo/record-demo.ps1</a>. Click it for the full-quality MP4.</em>
 </p>
 
+## About this fork
+
+This is a fork of [jolionlands/wiri](https://github.com/jolionlands/wiri), the original project. All credit for wiri goes there.
+
+The maintainer of this fork uses niri on Linux and wants the same feel on a Windows work laptop. wiri is the closest thing to that, and this fork exists to help it along.
+
+Fixes are built and tested here first, then offered upstream as pull requests. For releases and issues, please use [jolionlands/wiri](https://github.com/jolionlands/wiri).
+
 ## Status
 
 Download prebuilt binaries for x86_64 and ARM64 Windows from the [latest release](https://github.com/jolionlands/wiri/releases/latest). The measurements below come from one x64 laptop, and multi-monitor, mixed-DPI and ARM64 testing on real hardware are still in progress.
