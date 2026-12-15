@@ -216,7 +216,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(status.code(), Some(PANIC_EXIT_CODE), "log:\n{text}");
-        assert!(text.contains("forced panic for the hook test"), "log:\n{text}");
+        assert!(
+            text.contains("forced panic for the hook test"),
+            "log:\n{text}"
+        );
         assert!(text.contains("doomed-worker"), "log:\n{text}");
         assert!(text.contains("crash.rs:"), "log:\n{text}");
     }

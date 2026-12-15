@@ -24,17 +24,20 @@ pub fn init(log_path: Option<PathBuf>, level: tracing::Level) {
     let filter = EnvFilter::from_default_env().add_directive(level.into());
     let stderr_layer = stderr_is_usable().then(|| fmt::layer().with_writer(std::io::stderr));
     let mut open_error = None;
-    let file_layer = log_path.and_then(|path| match RotatingFile::open(path.clone(), LOG_MAX_BYTES) {
-        Ok(file) => Some(
-            fmt::layer()
-                .with_ansi(false)
-                .with_writer(SharedLog::new(file)),
-        ),
-        Err(e) => {
-            open_error = Some(format!("{}: {e}", path.display()));
-            None
-        }
-    });
+    let file_layer =
+        log_path.and_then(
+            |path| match RotatingFile::open(path.clone(), LOG_MAX_BYTES) {
+                Ok(file) => Some(
+                    fmt::layer()
+                        .with_ansi(false)
+                        .with_writer(SharedLog::new(file)),
+                ),
+                Err(e) => {
+                    open_error = Some(format!("{}: {e}", path.display()));
+                    None
+                }
+            },
+        );
     tracing_subscriber::registry()
         .with(stderr_layer)
         .with(file_layer)

@@ -178,7 +178,11 @@ async fn run() -> Result<()> {
     // goes to stderr (`wiri.exe 2>wiri.log` captures everything that matters).
     wiri::logging::init(
         wiri::logging::default_log_path(),
-        if args.verbose { Level::DEBUG } else { Level::INFO },
+        if args.verbose {
+            Level::DEBUG
+        } else {
+            Level::INFO
+        },
     );
     // A panic on any thread puts back hidden windows and the pointer, is logged, is shown to
     // the user, and ends wiri.
