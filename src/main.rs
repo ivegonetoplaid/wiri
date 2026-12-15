@@ -878,6 +878,7 @@ async fn run() -> Result<()> {
     // Main loop: event driven.  It sleeps until a tray click, a workspace change, a config
     // reload, a quit request or Ctrl+C needs it; with none of those pending there is no
     // repeating timer (the startup rule expiry and a pending tray balloon are bounded).
+    wiri::crash::startup_finished();
     #[cfg(feature = "crash-test")]
     wiri::crash::crash_test::panic_after_startup();
 

@@ -56,6 +56,8 @@ $Bin = (Get-Item -LiteralPath $Bin).FullName
 $Compiler = Require-File $Compiler
 $files = [ordered]@{
     'wiri.exe' = (Join-Path $Bin 'wiri.exe')
+    # Names the functions in the chain of calls of wiri's crash message.
+    'wiri.pdb' = (Join-Path $Bin 'wiri.pdb')
     'wiri-ctl.exe' = (Join-Path $Bin 'wiri-ctl.exe')
     'wiri-settings.exe' = (Join-Path $Bin 'wiri-settings.exe')
     'README.md' = (Join-Path $repo 'README.md')
