@@ -50,13 +50,16 @@ impl CrashReport {
 
     /// The chain of calls shown in the message: the frames between Rust's own panic and
     /// thread-start code (the convention of Rust's default panic output), at most
-    /// [`DIALOG_CALLS`] of them.
+    /// [`DIALOG_CALLS`] of them.  A chain with no panic frames starts at wiri's first frame,
+    /// which drops the `std::backtrace` and `anyhow` frames that recorded it.
     pub fn calls_for_dialog(&self) -> String {
         let entries = backtrace_entries(&self.calls);
         let start = entries
             .iter()
             .rposition(|entry| entry.contains("__rust_end_short_backtrace"))
-            .map_or(0, |end_marker| end_marker + 1);
+            .map(|end_marker| end_marker + 1)
+            .or_else(|| entries.iter().position(|entry| names_wiri(entry)))
+            .unwrap_or(0);
         let end = entries[start..]
             .iter()
             .position(|entry| entry.contains("__rust_begin_short_backtrace"))
@@ -93,6 +96,13 @@ fn backtrace_entries(calls: &str) -> Vec<String> {
         }
     }
     entries
+}
+
+/// Whether a backtrace entry (`  5: wiri::run::...`) is a function of wiri's own.
+fn names_wiri(entry: &str) -> bool {
+    entry
+        .split_once(": ")
+        .is_some_and(|(_, name)| name.starts_with("wiri::") || name.starts_with("<wiri::"))
 }
 
 fn chain_of_calls(backtrace: &Backtrace) -> String {
@@ -140,10 +150,14 @@ pub fn install_panic_hook(show_message: bool) {
 }
 
 /// Log an error that ended wiri, put back hidden windows and the pointer, tell the user, and
-/// exit with [`ERROR_EXIT_CODE`].  The chain of calls is where the error was made, recorded
-/// when `RUST_LIB_BACKTRACE` or `RUST_BACKTRACE` is set (see `record_error_backtraces`).
+/// exit with [`ERROR_EXIT_CODE`].  The chain of calls is where the error was made when the user
+/// set `RUST_LIB_BACKTRACE` or `RUST_BACKTRACE`, and otherwise where it ended wiri.  wiri never
+/// sets either: its environment is what every program it starts inherits.
 pub fn exit_with_error(err: &anyhow::Error) -> ! {
-    let calls = chain_of_calls(err.backtrace());
+    let calls = match err.backtrace().status() {
+        BacktraceStatus::Captured => err.backtrace().to_string(),
+        _ => chain_of_calls(&Backtrace::force_capture()),
+    };
     error!("wiri stopped: {err:#}\nbacktrace:\n{calls}");
     STARTUP_OVER.store(true, Ordering::SeqCst);
     restore_desktop();
@@ -155,16 +169,6 @@ pub fn exit_with_error(err: &anyhow::Error) -> ! {
         version: crate::version_string(),
     });
     std::process::exit(ERROR_EXIT_CODE);
-}
-
-/// Make every `anyhow::Error` record where it was made, so that an error that stops wiri comes
-/// with its chain of calls.  Call before any other thread starts; a value the user set wins.
-pub fn record_error_backtraces() {
-    if std::env::var_os("RUST_LIB_BACKTRACE").is_none()
-        && std::env::var_os("RUST_BACKTRACE").is_none()
-    {
-        std::env::set_var("RUST_LIB_BACKTRACE", "1");
-    }
 }
 
 /// Tell the user, without waiting for them, that startup is slow.  Shown at most once; it
@@ -331,6 +335,34 @@ mod tests {
             "copied:\n{copied}"
         );
         assert!(copied.contains(&report.log), "copied:\n{copied}");
+    }
+
+    #[test]
+    fn a_chain_without_a_panic_is_shown_from_wiris_first_frame() {
+        let report = CrashReport {
+            calls: concat!(
+                "   0: std::backtrace::Backtrace::force_capture\n",
+                "             at /rustc/library/std/src/backtrace.rs:312\n",
+                "   1: anyhow::error::<impl anyhow::Error>::msg\n",
+                "   2: wiri::run::async_fn$0\n",
+                "             at C:\\dev\\wiri\\src\\main.rs:193\n",
+                "   3: wiri::main\n",
+                "   4: std::sys::backtrace::__rust_begin_short_backtrace\n",
+                "   5: main\n",
+            )
+            .to_string(),
+            ..report_from_a_thread()
+        };
+        let shown = report.calls_for_dialog();
+        assert!(
+            shown.starts_with("   2: wiri::run::async_fn$0\n"),
+            "shown:\n{shown}"
+        );
+        assert!(shown.contains("main.rs:193"), "shown:\n{shown}");
+        assert!(shown.contains("3: wiri::main"), "shown:\n{shown}");
+        assert!(!shown.contains("anyhow"), "shown:\n{shown}");
+        assert!(!shown.contains("__rust_begin"), "shown:\n{shown}");
+        assert!(report.clipboard_text().contains("force_capture"));
     }
 
     #[test]

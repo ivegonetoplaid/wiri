@@ -39,7 +39,9 @@ When wiri cannot go on (an internal error on any of its threads, or an error
 that stops startup), it writes the reason to the log, puts back hidden windows
 and the pointer, shows a message with the reason, and exits once the message is
 closed.  **Show the chain of calls** in the message lists the functions that led
-to the error, with their files and lines.  **Copy to clipboard** copies the
+to the error, with their files and lines.  For an error that stops startup, the
+chain shows where wiri stopped.  To record where the error was made, start wiri
+with `RUST_LIB_BACKTRACE=1` set.  **Copy to clipboard** copies the
 reason, the whole chain of calls, the wiri version and the log path, ready to
 paste into a bug report.  The log has the same: an internal error is logged as
 `PANIC on thread '<name>': <message> (at <file>:<line>:<column>)` with its

@@ -63,7 +63,8 @@ pub(super) fn show_crash(report: &CrashReport) {
     let summary = wide(report.summary);
     let reason = wide(&report.reason);
     let calls = wide(&report.calls_for_dialog());
-    let footer = wide(&format!("wiri {}. Log: {}", report.version, report.log));
+    let about = format!("wiri {}", report.version);
+    let footer = wide(&format!("{about}. Log: {}", report.log));
     let copy_label = wide("Copy to clipboard");
     let buttons = [TASKDIALOG_BUTTON {
         nButtonID: COPY_BUTTON,
@@ -71,6 +72,7 @@ pub(super) fn show_crash(report: &CrashReport) {
     }];
     let context = CrashDialog {
         clipboard: report.clipboard_text().encode_utf16().chain([0]).collect(),
+        about,
         log: report.log.clone(),
         footers: RefCell::new(Vec::new()),
     };
@@ -113,6 +115,8 @@ pub(super) fn show_crash(report: &CrashReport) {
 struct CrashDialog {
     /// The report as UTF-16 with its terminating NUL, ready for `CF_UNICODETEXT`.
     clipboard: Vec<u16>,
+    /// `wiri <version>`, kept in the footer after a copy.
+    about: String,
     log: String,
     /// Every footer text set so far; the dialog may keep a pointer to the one it shows.
     footers: RefCell<Vec<Vec<u16>>>,
@@ -134,10 +138,16 @@ unsafe extern "system" fn crash_callback(
     // SAFETY: `data` is the `CrashDialog` that `show_crash` keeps alive while the dialog exists.
     let dialog = unsafe { &*(data as *const CrashDialog) };
     let footer = match unsafe { copy_to_clipboard(hwnd, &dialog.clipboard) } {
-        Ok(()) => format!("Copied to the clipboard. Log: {}", dialog.log),
+        Ok(()) => format!(
+            "{}. Copied to the clipboard. Log: {}",
+            dialog.about, dialog.log
+        ),
         Err(e) => {
             error!("Copying the crash report to the clipboard failed: {e}");
-            format!("Could not copy to the clipboard: {e}. Log: {}", dialog.log)
+            format!(
+                "{}. Could not copy to the clipboard: {e}. Log: {}",
+                dialog.about, dialog.log
+            )
         }
     };
     let mut footers = dialog.footers.borrow_mut();
