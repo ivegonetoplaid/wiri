@@ -151,6 +151,40 @@ jobs:
         run: |
           ./scripts/ci/package-release.ps1 -Bin target/release -Out .scratch/release -Tag $env:RELEASE_TAG -Target $env:RELEASE_TARGET
 
+      - name: Install the pinned Inno Setup compiler (build tool, not shipped)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = Get-Content -Raw -LiteralPath packaging/windows/inno-toolchain.json | ConvertFrom-Json
+          $download = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest -Uri $pin.official_asset -OutFile $download
+          $hash = (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -cne $pin.sha256) { throw "Inno Setup download is $hash, pinned $($pin.sha256)" }
+          $signature = Get-AuthenticodeSignature -LiteralPath $download
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -cne $pin.signer_thumbprint) {
+              throw "Inno Setup signature: $($signature.Status), signer $($signature.SignerCertificate.Thumbprint)"
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'inno'
+          $process = Start-Process -FilePath $download -Wait -PassThru -ArgumentList @(
+              '/PORTABLE=1', '/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-',
+              '/NOICONS', '/TASKS=""', "/DIR=`"$dir`"")
+          if ($process.ExitCode -ne 0) { throw "Inno Setup extraction exited with $($process.ExitCode)" }
+          $compiler = Join-Path $dir 'ISCC.exe'
+          if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw "No ISCC.exe in $dir" }
+          "INNO_COMPILER=$compiler" >> $env:GITHUB_ENV
+
+      - name: Package per-user installer
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metadata = (cargo metadata --no-deps --format-version 1 --locked) -join "`n" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
+          $version = @($metadata.packages | Where-Object { $_.name -ceq 'wiri' })[0].version
+          # Windows needs a numeric version: X.Y.Z-fork.N installs as X.Y.Z.N.
+          $numeric = if ($version -cmatch '\A(\d+\.\d+\.\d+)-fork\.(\d+)\z') { "$($Matches[1]).$($Matches[2])" }
+                     elseif ($version -cmatch '\A\d+\.\d+\.\d+\z') { $version }
+                     else { throw "Cargo version $version has no Windows installer version" }
+          ./scripts/package-windows.ps1 -Bin target/release -Out .scratch/release -Target $env:RELEASE_TARGET `
+              -Version $numeric -BuildCommit $env:RELEASE_SHA.Substring(0, 7) -Compiler $env:INNO_COMPILER
+
       - name: Upload release package
         uses: actions/upload-artifact@v7
         with:
@@ -158,6 +192,7 @@ jobs:
           path: |
             .scratch/release/*.zip
             .scratch/release/*.zip.sha256
+            .scratch/release/WiriSetup-*.exe
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
@@ -169,6 +204,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      # Build provenance attestations for the release files.
+      id-token: write
+      attestations: write
     # Serialize this workflow's uploads for a given validated tag; never cancel an upload.
     concurrency:
       group: release-${{ needs.resolve.outputs.tag }}
@@ -180,13 +218,21 @@ jobs:
       RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
       RELEASE_TAG_SHA: ${{ needs.resolve.outputs.tag_sha }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: packaging/release-notes.md
+          sparse-checkout-cone-mode: false
+          path: source
+
       - uses: actions/download-artifact@v8
         with:
           pattern: release-*
           merge-multiple: true
           path: .scratch/release
 
-      - name: Recompute all checksums from downloaded ZIP bytes
+      - name: Recompute all checksums from downloaded bytes
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:GITHUB_WORKSPACE '.scratch/release'
@@ -194,9 +240,18 @@ jobs:
           $names = @($targets | ForEach-Object { "wiri-$env:RELEASE_TAG-$_.zip" })
           $downloaded = @(Get-ChildItem -LiteralPath $dir -File -Filter '*.zip' | ForEach-Object { $_.Name })
           if (@(Compare-Object -CaseSensitive $names $downloaded).Count -ne 0) { throw 'Unexpected or missing release ZIPs' }
+          $commit = $env:RELEASE_SHA.Substring(0, 7)
+          $setups = @(Get-ChildItem -LiteralPath $dir -File -Filter 'WiriSetup-*.exe' | ForEach-Object { $_.Name } | Sort-Object)
+          foreach ($arch in @('arm64', 'x64')) {
+              if (@($setups | Where-Object { $_ -cmatch "\AWiriSetup-[0-9.]+-$arch-$commit\.exe\z" }).Count -ne 1) {
+                  throw "Expected one $arch installer for $commit, found: $($setups -join ', ')"
+              }
+          }
+          if ($setups.Count -ne 2) { throw "Unexpected installers: $($setups -join ', ')" }
+          $names += $setups
           $lines = foreach ($name in $names) {
               $zip = Join-Path $dir $name
-              if ((Get-Item -LiteralPath $zip).Length -eq 0) { throw "Empty release ZIP: $name" }
+              if ((Get-Item -LiteralPath $zip).Length -eq 0) { throw "Empty release file: $name" }
               $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
               $line = "$hash  $name"
               # Do not trust incoming sidecars; replace them with hashes of downloaded bytes.
@@ -204,6 +259,14 @@ jobs:
               $line
           }
           [IO.File]::WriteAllText((Join-Path $dir 'SHA256SUMS'), (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+
+      - name: Attest build provenance of the release files
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            .scratch/release/*.zip
+            .scratch/release/WiriSetup-*.exe
+            .scratch/release/SHA256SUMS
 
       - name: Create or update only a draft for the unchanged tag
         run: |
@@ -238,7 +301,15 @@ jobs:
           $release = Get-ReleaseForTag
           Assert-TagUnchanged
           if ($null -eq $release) {
-              gh release create $env:RELEASE_TAG --repo $env:GH_REPO --target $env:RELEASE_SHA --verify-tag --draft --generate-notes
+              $notesPath = Join-Path $env:GITHUB_WORKSPACE 'source/packaging/release-notes.md'
+              if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
+                  $notes = (Get-Content -Raw -LiteralPath $notesPath).Replace('<commit>', $env:RELEASE_SHA.Substring(0, 7)).Replace('<tag>', $env:RELEASE_TAG)
+                  $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+                  [IO.File]::WriteAllText($notesFile, $notes, [Text.UTF8Encoding]::new($false))
+                  gh release create $env:RELEASE_TAG --repo $env:GH_REPO --target $env:RELEASE_SHA --verify-tag --draft --notes-file $notesFile
+              } else {
+                  gh release create $env:RELEASE_TAG --repo $env:GH_REPO --target $env:RELEASE_SHA --verify-tag --draft --generate-notes
+              }
               if ($LASTEXITCODE -ne 0) { throw 'Could not create draft release' }
           }
           # Recheck draft status immediately before any clobber, including on reruns. The release
@@ -256,6 +327,7 @@ jobs:
               $zip
               "$zip.sha256"
           }
+          $assets += Get-ChildItem -LiteralPath $dir -File -Filter 'WiriSetup-*.exe' | ForEach-Object { $_.FullName; "$($_.FullName).sha256" }
           $assets += Join-Path $dir 'SHA256SUMS'
           Assert-TagUnchanged
           gh release upload $env:RELEASE_TAG @assets --repo $env:GH_REPO --clobber

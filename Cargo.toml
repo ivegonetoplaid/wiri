@@ -1,6 +1,6 @@
 [package]
 name = "wiri"
-version = "0.3.0"
+version = "0.3.1-fork.1"
 edition = "2021"
 
 [features]
