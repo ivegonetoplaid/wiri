@@ -33,7 +33,7 @@ This is a fork of [jolionlands/wiri](https://github.com/jolionlands/wiri), the o
 
 The maintainer of this fork uses niri on Linux and wants the same feel on a Windows work laptop. wiri is the closest thing to that, and this fork exists to help it along.
 
-Fixes are built and tested here first, then offered upstream as pull requests. For releases and issues, please use [jolionlands/wiri](https://github.com/jolionlands/wiri).
+Fixes are built and tested here first, then offered upstream as pull requests. This fork publishes its own builds, with versions such as `0.3.1-fork.1`, on [its releases page](https://github.com/ivegonetoplaid/wiri/releases). For upstream releases and issues, please use [jolionlands/wiri](https://github.com/jolionlands/wiri).
 
 ## Status
 

@@ -5,6 +5,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1-fork.1] — 2026-12-15
+
+A build of the [ivegonetoplaid/wiri](https://github.com/ivegonetoplaid/wiri) fork, on top of
+upstream 0.3.0. It is not an upstream release. The installer reports version 0.3.1.1.
+
+- **Wiri has an icon.** The three programs, the tray and the Settings window show the Wiri icon
+  instead of an empty box.
+- **A crash or a failed start is logged.** A panic on any thread, or a failed startup, is written
+  to the log with its reason and chain of calls. Wiri puts hidden windows back and says why it
+  stopped. A slow start no longer ends Wiri without a word.
+- **The crash message shows the chain of calls.** It can expand the chain of calls and copy the
+  whole report. The installer and the zip ship `wiri.pdb`, so the chain names functions and lines.
+- **"Wiri is still starting" closes itself** when startup finishes.
+- **Focusing a column shows the whole window.** A window wider than its column is revealed at its
+  real width, so it no longer runs off the right edge.
+
 ## [0.3.0] — 2026-12-07
 
 ### Shortcuts keep working (2026-12-06)
@@ -1418,6 +1434,7 @@ Initial public release. See `docs/PROGRESS.md` for the full feature matrix.
   hook in those games
 
 [Unreleased]: https://github.com/jolionlands/wiri/compare/v0.3.0...HEAD
+[0.3.1-fork.1]: https://github.com/ivegonetoplaid/wiri/releases/tag/v0.3.1-fork.1
 [0.3.0]: https://github.com/jolionlands/wiri/releases/tag/v0.3.0
 [0.2.0]: https://github.com/jolionlands/wiri/releases/tag/v0.2.0
 [0.1.2]: https://github.com/jolionlands/wiri/releases/tag/v0.1.2

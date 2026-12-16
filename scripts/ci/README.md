@@ -106,9 +106,17 @@ Do not run the full desktop harness on a shared build host just to validate CI.
   present) at the ZIP root. Fixed entry ordering/timestamps make repeated packaging
   of the same bytes reproducible under the same runtime; Rust builds are not promised
   to be reproducible.
+  Each job then installs the Inno Setup compiler pinned in
+  `packaging/windows/inno-toolchain.json` (hash and signer checked) and builds the
+  per-user installer with `package-windows.ps1`. A Cargo version `X.Y.Z-fork.N`
+  becomes the installer version `X.Y.Z.N`.
 - **publish**: downloads both packages, recomputes SHA-256 from the downloaded
-  bytes, and attaches `wiri-<tag>-<target>.zip`, each `.zip.sha256` sidecar and a
-  combined `SHA256SUMS` to a **draft** release. Only this job has `contents: write`;
+  bytes, and attaches `wiri-<tag>-<target>.zip`, both `WiriSetup-*.exe`
+  installers, a `.sha256` sidecar for each and a combined `SHA256SUMS` to a
+  **draft** release. It attests the build provenance of every ZIP, installer and
+  `SHA256SUMS`, so `gh attestation verify <file> --repo <owner>/wiri` checks a
+  download. A new draft takes its notes from `packaging/release-notes.md` at the
+  tag, or GitHub's generated notes when that file is absent. Only this job has `contents: write`;
   it checks the tag has not moved and refuses to change a published release.
   Reruns replace only these named draft assets; uploads for one tag are serialized.
 
